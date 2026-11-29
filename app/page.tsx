@@ -1304,7 +1304,14 @@ function ExpenseForm({ people, tags, editing, draft, defaultCur, onSave, request
   const toMinor = (s: string) => Math.round(parseFloat((s || "0").replace(",", ".")) * 100) || 0;
   const amount = calcMinor(amountStr);
   const isExpr = /[+−×÷]/.test(amountStr);
-  const shares = mode === "equal" ? splitEqual(amount, ids, payerId) : ids.map((personId) => ({ personId, amount: calcMinor(exact[personId] ?? "") }));
+  // "По суммам": a share typed by hand stays as typed; people whose field is empty split what is left of the total
+  // equally (900 total, 200 typed for me: the other two get 350 each). Erasing a field makes it automatic again.
+  const typed = (id: string) => (exact[id] ?? "") !== "";
+  const autoIds = ids.filter((id) => !typed(id));
+  const typedSum = ids.filter(typed).reduce((a, id) => a + calcMinor(exact[id]), 0);
+  const autoShares = splitEqual(Math.max(0, amount - typedSum), autoIds, payerId);
+  const autoShare = (id: string) => autoShares.find((x) => x.personId === id)?.amount ?? 0;
+  const shares = mode === "equal" ? splitEqual(amount, ids, payerId) : ids.map((personId) => ({ personId, amount: typed(personId) ? calcMinor(exact[personId]) : autoShare(personId) }));
   const sum = shares.reduce((a, s) => a + s.amount, 0);
   const error =
     amount < 0 ? "Сумма получилась меньше нуля" :
@@ -1463,6 +1470,7 @@ function ExpenseForm({ people, tags, editing, draft, defaultCur, onSave, request
       {dd === "split" && (
         <div data-dd className="rise rounded-2xl bg-white p-3">
           <PillSegmented value={mode} onChange={setMode} options={[{ value: "equal", label: "Поровну" }, { value: "exact", label: "По суммам" }]} />
+          {mode === "exact" && <p className="mt-2 px-1 text-xs opacity-55">Впиши суммы, которые знаешь. Остаток поровну поделят те, у кого поле пустое.</p>}
           <div className="mt-2 space-y-0.5">
             {people.map((p) => {
               const on = ids.includes(p.id);
@@ -1485,7 +1493,8 @@ function ExpenseForm({ people, tags, editing, draft, defaultCur, onSave, request
                         className={`flex h-9 w-32 cursor-text flex-col justify-center rounded-xl px-3 text-right tabular-nums outline-none ${active ? "bg-[#a5b4fc]/35 ring-1 ring-[#111827]/20" : "bg-black/5"} ${expr ? "h-11" : ""}`}>
                         <div className={`truncate [direction:rtl] ${expr ? "text-sm" : "text-base"}`}>
                           <bdi>
-                            {v ? prettyExpr(v) : <span className="opacity-30">0</span>}
+                            {/* An empty field shows its automatic share, pale, until a number is typed into it. */}
+                            {v ? prettyExpr(v) : <span className="opacity-40">{fmtPlain(autoShare(p.id))}</span>}
                             {active && <span className="ml-0.5 inline-block h-4 w-0.5 translate-y-0.5 caret bg-[#111827]" />}
                           </bdi>
                         </div>
