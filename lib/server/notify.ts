@@ -1,9 +1,8 @@
 // Telegram messages from the login bot: when someone records an expense, everyone else in it who has a Telegram
-// account hears about it ("Дмитрий: новая трата «Бар» — 900 ₽ ... Кому отдать: Дмитрий, 450 ₽").
-// Names stay in the nominative and no verb carries a gender: names cannot be declined reliably.
+// account hears about it: the amount, what for, who paid, what they owe or get back, and the whole balance between them.
 // A bot may only write to people who opened it and pressed "Start" once; for everyone else Telegram refuses and the
 // message is simply skipped. Needs TELEGRAM_BOT_TOKEN in the server's .env; without it nothing is sent.
-import { fmt, pairDebts, type Cur, type Expense } from "@/lib/model";
+import { balancesFor, fmt, pairDebts, type Cur, type Expense } from "@/lib/model";
 import { appUrl } from "./auth";
 import { db } from "./db";
 
@@ -43,17 +42,27 @@ export async function botUsername(): Promise<string | null> {
   return botName;
 }
 
-// The message one participant gets, in plain lines (the app link is added after them).
-export function notifyLines(to: string, actorId: string, e: NewExpense, name: (id: string) => string, debts = pairDebts({ payers: e.payers, shares: e.shares } as Expense)): string[] {
-  const lines = [`${name(actorId)}: новая трата «${e.title || "Трата"}» — ${fmt(e.amount, e.currency)}`];
-  lines.push(`Платил: ${e.payers.map((p) => (p.personId === to ? "ты" : name(p.personId))).join(", ")}`);
-  const share = e.shares.find((s) => s.personId === to)?.amount ?? 0;
-  if (share > 0) lines.push(`Твоя доля: ${fmt(share, e.currency)}`);
-  for (const d of debts) {
-    if (d.from === to) lines.push(`Кому отдать: ${name(d.to)}, ${fmt(d.amount, e.currency)}`);
-    if (d.to === to) lines.push(`Тебе вернёт: ${name(d.from)}, ${fmt(d.amount, e.currency)}`);
-  }
-  return lines;
+// Telegram's HTML mode: titles and names are typed by people, so they are escaped.
+const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const owe = (v: number, cur: Cur) => (v > 0 ? `тебе вернут <b>${fmt(v, cur)}</b>` : v < 0 ? `с тебя <b>${fmt(-v, cur)}</b>` : "вы в расчёте");
+const cap = (t: string) => t[0].toUpperCase() + t.slice(1);
+
+// The message one participant gets (Telegram HTML):
+//   🧾 900 ₽ — Бар
+//   Кто платил: Дмитрий
+//   С тебя 450 ₽
+//
+//   Всего между вами: с тебя 1 200 ₽
+// "С тебя" / "тебе вернут" and "Кто платил" read right for anyone; "ты должен" or "платил" would need the gender.
+// `totals`: the whole balance with each person this expense ties them to, in its currency (positive = they owe `to`).
+export function notifyText(to: string, e: NewExpense, name: (id: string) => string, totals: Map<string, number>, debts = pairDebts({ payers: e.payers, shares: e.shares } as Expense)): string {
+  const lines = [`🧾 <b>${fmt(e.amount, e.currency)}</b> — ${esc(e.title || "Трата")}`];
+  lines.push(`Кто платил: ${e.payers.map((p) => (p.personId === to ? "ты" : esc(name(p.personId)))).join(", ")}`);
+  const mine = debts.reduce((a, d) => a + (d.to === to ? d.amount : d.from === to ? -d.amount : 0), 0);
+  if (mine !== 0) lines.push(cap(owe(mine, e.currency)));
+  if (totals.size === 1) lines.push("", `Всего между вами: ${owe([...totals.values()][0], e.currency)}`);
+  else if (totals.size > 1) lines.push("", "Всего:", ...[...totals].map(([id, v]) => `${esc(name(id))} — ${owe(v, e.currency)}`));
+  return lines.join("\n");
 }
 
 // Called after a new expense is saved. Never throws: a message that cannot be sent must not break saving.
@@ -69,11 +78,20 @@ export async function notifyNewExpense(actorId: string, e: NewExpense): Promise<
     if (chats.length === 0) return;
     const name = (id: string) => names.get(id) ?? "кто-то";
     const debts = pairDebts({ payers: e.payers, shares: e.shares } as Expense);
+    // Imported here, not at the top: data.ts imports this file.
+    const { loadState } = await import("./data");
     let refused = 0;
     for (const c of chats) {
-      const lines = notifyLines(c.person_id, actorId, e, name, debts);
-      lines.push("", appUrl());
-      const r = await tg("sendMessage", { chat_id: c.chat, text: lines.join("\n"), link_preview_options: { is_disabled: true } });
+      // The whole balance with everyone this expense ties them to. loadState calls the person "me".
+      const st = await loadState(c.person_id);
+      const bal = balancesFor("me", st.expenses, st.nettings);
+      const others = [...new Set(debts.flatMap((d) => (d.from === c.person_id ? [d.to] : d.to === c.person_id ? [d.from] : [])))];
+      const totals = new Map(others.map((id) => [id, bal[id]?.[e.currency] ?? 0]));
+      const r = await tg("sendMessage", {
+        chat_id: c.chat, text: notifyText(c.person_id, e, name, totals, debts), parse_mode: "HTML",
+        link_preview_options: { is_disabled: true },
+        reply_markup: { inline_keyboard: [[{ text: "Открыть Zero", url: appUrl() }]] },
+      });
       if (!r.data?.ok) refused++;
     }
     // Usually "the person has not started the bot yet". Only counts are logged, no ids or names.
