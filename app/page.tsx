@@ -182,6 +182,12 @@ export default function Root() {
   const [friendOrder, setFriendOrder] = useState<string[]>([]);
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [curOpen, setCurOpen] = useState(false);
+  // The Telegram bot that sends expense notifications (its @username), asked from the server when logged in.
+  const [bot, setBot] = useState<string | null>(null);
+  useEffect(() => {
+    if (auth !== "user") return;
+    fetch("/api/telegram/bot").then((r) => (r.ok ? r.json() : null)).then((d) => setBot(d?.username ?? null)).catch(() => {});
+  }, [auth]);
   const [curQ, setCurQ] = useState("");
   const [avatarSeeds, setAvatarSeeds] = useState<string[]>([]);
   const [toast, setToast] = useState<{ text: string; action?: { label: string; run: () => void } } | null>(null);
@@ -729,6 +735,18 @@ export default function Root() {
               className="mt-4 w-full bg-transparent text-center text-2xl font-semibold outline-none placeholder:opacity-35" />
             <div className="mt-1 flex items-center gap-1.5 text-sm opacity-55"><Send className="size-3.5" />Вход через Telegram</div>
           </div>
+
+          {/* A bot may only write to someone who started it once, so notifications begin with this tap. */}
+          {bot && (
+            <a className={`${card} flex w-full items-center gap-3 text-left active:bg-black/5`} href={`https://t.me/${bot}?start=notify`} target="_blank" rel="noreferrer">
+              <Send className="size-5 shrink-0 opacity-70" />
+              <div className="min-w-0 flex-1">
+                <div className="font-medium">Уведомления в Telegram</div>
+                <div className="mt-0.5 text-sm opacity-55">Открой бота и нажми «Запустить»: он напишет, когда друг запишет трату с тобой</div>
+              </div>
+              <ChevronRight className="size-5 shrink-0 opacity-40" />
+            </a>
+          )}
 
           {/* Temporary home for the history until the owner decides where it belongs. */}
           <button className={`${card} flex w-full items-center justify-between text-left font-medium active:bg-black/5`} onClick={() => go({ s: "history" })}>

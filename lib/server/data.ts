@@ -1,6 +1,7 @@
 import { CURS, fmt, type Cur, type Expense, type LogEntry, type Netting, type Person } from "@/lib/model";
 import { db } from "./db";
 import { randomToken } from "./auth";
+import { notifyNewExpense } from "./notify";
 
 // Errors the API turns into a clean response instead of a crash.
 export class HttpError extends Error {
@@ -173,6 +174,7 @@ export async function upsertExpense(me: string, id: string, input: ExpenseInput)
   const people = [...new Set([...payers, ...shares].map((p) => p.personId))];
   if (!people.includes(me)) throw bad("not_a_participant");
 
+  let created = false;
   try {
     await db().begin(async (tx) => {
       const existing = await tx<{ created_by: string; deleted: boolean; title: string; amount_minor: string; currency: string; spent_on: string; tag: string | null; source: string }[]>`
@@ -207,6 +209,7 @@ export async function upsertExpense(me: string, id: string, input: ExpenseInput)
         await tx`delete from expense_payers where expense_id = ${id}`;
         await tx`delete from expense_shares where expense_id = ${id}`;
       } else {
+        created = true;
         await tx`insert into expenses (id, title, amount_minor, currency, spent_on, tag_id, created_by, source)
                  values (${id}, ${title}, ${amount}, ${currency}, ${day}, ${tagId}, ${me}, ${prev ? before!.source : source})`;
       }
@@ -223,6 +226,8 @@ export async function upsertExpense(me: string, id: string, input: ExpenseInput)
     if (code === "23503") throw bad("unknown_person");
     throw e;
   }
+  // Only for a new expense, after it is safely stored; the answer to the phone does not wait for Telegram.
+  if (created) void notifyNewExpense(me, { title, amount: amount as number, currency: currency as Cur, payers, shares });
 }
 
 // Delete is soft: the expense leaves the balance but stays in the history and can be restored.
