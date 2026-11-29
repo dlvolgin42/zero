@@ -1254,11 +1254,22 @@ function ExpenseForm({ people, tags, editing, draft, defaultCur, onSave, request
     if (num.replace(",", "").length >= 9) return prev;
     return prev + k;
   };
+  // Tapping a field that holds a number selects all of it, like a text field: the next digit replaces the number, so
+  // nothing has to be erased first. Backspace clears it; +, −, × and ÷ keep it and go on from it. A second tap on the
+  // same field drops the selection and puts the caret at the end.
+  const [sel, setSel] = useState(false);
   const press = (k: string) => {
-    if (padFor === "amount") setAmountStr((prev) => edit(prev, k));
-    else setExact((x) => ({ ...x, [padFor]: edit(x[padFor] ?? "", k) }));
+    const replace = sel && !/^[+−×÷=]$/.test(k);
+    setSel(false);
+    const apply = (prev: string) => (replace ? (k === "back" ? "" : edit("", k)) : edit(prev, k));
+    if (padFor === "amount") setAmountStr(apply);
+    else setExact((x) => ({ ...x, [padFor]: apply(x[padFor] ?? "") }));
   };
-  const openPad = (target: string) => setPadFor(target);
+  const openPad = (target: string) => {
+    const has = (target === "amount" ? amountStr : exact[target] ?? "") !== "";
+    if (target !== padFor) { setPadFor(target); setSel(has); }
+    else setSel((s) => !s && has);
+  };
   // Turns every unfinished sum (the total and the shares) into its result.
   const collapseSums = () => {
     setAmountStr((prev) => (/[+−×÷]/.test(prev) ? calcStr(prev) : prev));
@@ -1285,6 +1296,7 @@ function ExpenseForm({ people, tags, editing, draft, defaultCur, onSave, request
   const [mode, setMode] = useState<"equal" | "exact">(wasEqual ? "equal" : "exact");
   // The payer list and an equal split need no digits, so the keypad gives them its room; "по суммам" keeps it for the shares.
   const pad = !textFocus && dd !== "payer" && !(dd === "split" && mode !== "exact");
+  useEffect(() => { if (!pad) setSel(false); }, [pad]);
   // Closing the keypad, or moving it to another field, turns an unfinished sum into its result.
   useEffect(() => {
     const active = pad ? padFor : null;
@@ -1364,8 +1376,8 @@ function ExpenseForm({ people, tags, editing, draft, defaultCur, onSave, request
             {/* A long sum is cut from the left (rtl), so the end being typed stays visible. */}
             <div className={`truncate font-semibold tabular-nums ${isExpr ? "text-2xl text-left [direction:rtl]" : "text-4xl"}`}>
               <bdi>
-                {amountStr ? prettyExpr(amountStr) : <span className="opacity-25">0</span>}
-                {pad && padFor === "amount" && <span className={`ml-0.5 inline-block w-0.5 caret bg-[#111827] ${isExpr ? "h-6 translate-y-0.5" : "h-8 translate-y-1"}`} />}
+                {amountStr ? <span className={sel && pad && padFor === "amount" ? "rounded-md bg-[#a5b4fc]/70" : ""}>{prettyExpr(amountStr)}</span> : <span className="opacity-25">0</span>}
+                {pad && padFor === "amount" && !sel && <span className={`ml-0.5 inline-block w-0.5 caret bg-[#111827] ${isExpr ? "h-6 translate-y-0.5" : "h-8 translate-y-1"}`} />}
               </bdi>
             </div>
             {isExpr && <div className="truncate text-base tabular-nums opacity-55">= {fmtPlain(amount)}</div>}
@@ -1494,8 +1506,8 @@ function ExpenseForm({ people, tags, editing, draft, defaultCur, onSave, request
                         <div className={`truncate [direction:rtl] ${expr ? "text-sm" : "text-base"}`}>
                           <bdi>
                             {/* An empty field shows its automatic share, pale, until a number is typed into it. */}
-                            {v ? prettyExpr(v) : <span className="opacity-40">{fmtPlain(autoShare(p.id))}</span>}
-                            {active && <span className="ml-0.5 inline-block h-4 w-0.5 translate-y-0.5 caret bg-[#111827]" />}
+                            {v ? <span className={sel && active ? "rounded bg-[#a5b4fc]/70" : ""}>{prettyExpr(v)}</span> : <span className="opacity-40">{fmtPlain(autoShare(p.id))}</span>}
+                            {active && !(sel && v) && <span className="ml-0.5 inline-block h-4 w-0.5 translate-y-0.5 caret bg-[#111827]" />}
                           </bdi>
                         </div>
                         {expr && <div className="truncate text-xs opacity-55">= {fmtPlain(calcMinor(v))}</div>}
