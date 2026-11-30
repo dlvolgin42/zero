@@ -671,7 +671,7 @@ export default function Root() {
           ) : (
           <FriendList friends={sorted} balances={balances} changes={changes}
               onTap={(p) => go({ s: "friend", id: p.id })}
-              onAdd={(p) => openForm({ source: "manual", draft: { title: "", amount: 0, currency: lastCurWith(p.id) ?? defaultCur, payerId: ME, participantIds: [ME, p.id] } })}
+              onAdd={(p) => openForm({ source: "manual", draft: { title: "", amount: 0, currency: lastCurWith(p.id) ?? defaultCur, payerId: ME, participantIds: [p.id] } })}
               onReorder={reorderFriends} />
           )}
           {bar()}
@@ -700,7 +700,7 @@ export default function Root() {
           {list.length === 0 && <ListItem title="Пока ничего" />}
           {list.map((e) => expenseItem(e, p.id))}
         </List>
-        {bar({ title: "", amount: 0, currency: lastCurWith(p.id) ?? defaultCur, payerId: ME, participantIds: [ME, p.id] })}
+        {bar({ title: "", amount: 0, currency: lastCurWith(p.id) ?? defaultCur, payerId: ME, participantIds: [p.id] })}
       </>);
     } else if (screen.s === "expense") {
       const e = expenses.find((x) => x.id === screen.id)!;
@@ -1337,6 +1337,13 @@ function ExpenseForm({ people, tags, editing, draft, defaultCur, onSave, request
   const [title, setTitle] = useState(init.title);
   const [payerId, setPayerId] = useState(init.payerId);
   const [ids, setIds] = useState<string[]>(init.participantIds);
+  // Whether the user has picked who shares the cost. Until then a one-person split follows the payer (see choosePayer).
+  const [idsTouched, setIdsTouched] = useState(!!editing);
+  // An expense with one friend is, by default, all on the one who did not pay: I pay, he owes it; he pays, I owe it.
+  const choosePayer = (id: string) => {
+    setPayerId(id);
+    if (!idsTouched && ids.length === 1 && ids[0] === id && payerId !== id) setIds([payerId]);
+  };
   const [mode, setMode] = useState<"equal" | "exact">(wasEqual ? "equal" : "exact");
   // The payer list and an equal split need no digits, so the keypad gives them its room; "по суммам" keeps it for the shares.
   const pad = !textFocus && dd !== "payer" && !(dd === "split" && mode !== "exact");
@@ -1383,6 +1390,7 @@ function ExpenseForm({ people, tags, editing, draft, defaultCur, onSave, request
   const toggle = (id: string) => {
     const next = ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
     setIds(next);
+    setIdsTouched(true);
     const others = next.filter((x) => x !== ME);
     if (!curTouched && others.length === 1) {
       const c = lastCurWith(others[0]);
@@ -1497,7 +1505,7 @@ function ExpenseForm({ people, tags, editing, draft, defaultCur, onSave, request
         <button className={`rounded-2xl bg-white p-3 text-left transition ${dd === "split" ? "ring-2 ring-[#a5b4fc]" : ""}`} onClick={() => setDd(dd === "split" ? null : "split")}>
           <div className="flex items-baseline justify-between gap-2 text-[11px] opacity-55">
             <span className="shrink-0">Делим на</span>
-            <span className="truncate">{mode === "exact" ? "по суммам" : ids.length > 1 && amount > 0 ? `по ${num(Math.floor(amount / ids.length))}` : "поровну"}</span>
+            <span className="truncate">{mode === "exact" ? "по суммам" : ids.length === 1 && ids[0] !== payerId ? "целиком" : ids.length > 1 && amount > 0 ? `по ${num(Math.floor(amount / ids.length))}` : "поровну"}</span>
           </div>
           <div className="mt-1 flex items-center gap-2">
             <span className="flex min-w-0 flex-1 items-center">
@@ -1514,7 +1522,7 @@ function ExpenseForm({ people, tags, editing, draft, defaultCur, onSave, request
         <div data-dd className="rise rounded-2xl bg-white p-2">
           {people.map((p) => (
             <button key={p.id} className={`flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left ${payerId === p.id ? "bg-[#a5b4fc]/25" : ""}`}
-              onClick={() => { setPayerId(p.id); setDd(null); }}>
+              onClick={() => { choosePayer(p.id); setDd(null); }}>
               <Face person={p} className="size-9" />
               <span className="flex-1 truncate">{p.id === ME ? "Я" : p.name}</span>
               {payerId === p.id && <Check className="size-5 opacity-70" />}
@@ -1561,7 +1569,7 @@ function ExpenseForm({ people, tags, editing, draft, defaultCur, onSave, request
                 </div>
               );
             })}
-            <button className="flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left opacity-70" onClick={() => requestAddPerson((id) => setIds((l) => [...l, id]))}>
+            <button className="flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left opacity-70" onClick={() => requestAddPerson((id) => { setIds((l) => [...l, id]); setIdsTouched(true); })}>
               <span className="grid size-9 place-items-center rounded-full border border-dashed border-black/30"><UserPlus className="size-4" /></span>
               <span>Добавить человека</span>
             </button>
