@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { ArrowLeft, CalendarDays, Camera, Check, ChevronLeft, ChevronRight, HandCoins, Send, Shuffle, ChevronDown, Copy, Delete, Divide, Equal, Hash, Minus, Mic, Search, Plus, UserPlus, X } from "lucide-react";
+import { ArrowLeft, CalendarDays, Camera, Check, ChevronLeft, ChevronRight, HandCoins, Send, Shuffle, ChevronDown, Copy, Delete, Divide, Equal, Hash, Minus, Mic, Percent, Search, Plus, UserPlus, X } from "lucide-react";
 import {
   App, Block, BlockTitle, Button, Chip, Link, List, ListInput, ListItem,
   Navbar, Page, Segmented, SegmentedButton,
@@ -88,9 +88,10 @@ function useCountUp(target: number, initial: number = target, ms = 800) {
 }
 
 // `from` is only used when the figure first appears together with a change (e.g. a brand-new currency starts from 0).
-function AnimatedMoney({ v, cur, from }: { v: number; cur: Cur; from?: number }) {
+// `bare`: no + or − in front, for places where words already say who owes whom.
+function AnimatedMoney({ v, cur, from, bare }: { v: number; cur: Cur; from?: number; bare?: boolean }) {
   const shown = useCountUp(v, from ?? v);
-  return <span className={v > 0 ? pos : neg}>{v > 0 ? "+" : "−"}{fmt(Math.abs(shown), cur)}</span>;
+  return <span className={v > 0 ? pos : neg}>{bare ? "" : v > 0 ? "+" : "−"}{fmt(Math.abs(shown), cur)}</span>;
 }
 
 function AnimatedNum({ v }: { v: number }) {
@@ -115,10 +116,17 @@ function Face({ person, className = "size-10" }: { person: Person; className?: s
   return <img src={avatarUri(person.avatarSeed ?? person.id)} alt="" draggable={false} className={`${className} shrink-0 rounded-full bg-black/5 object-cover`} />;
 }
 
+// A friend's balance in words: what they owe me and what I owe them, each under its own heading.
 function BalanceLines({ m, ch }: { m: CurMap | undefined; ch?: CurMap }) {
   const items = nonZero(m);
-  if (items.length === 0) return null;
-  return <div className="text-right">{items.map(([c, v]) => <div key={c}><AnimatedMoney v={v} cur={c} from={ch?.[c] ? v - ch[c]! : undefined} /></div>)}</div>;
+  if (items.length === 0) return <div className="opacity-40">В расчёте</div>;
+  const group = (label: string, list: typeof items) => list.length > 0 && (
+    <div>
+      <div className="text-sm font-normal opacity-55">{label}</div>
+      {list.map(([c, v]) => <div key={c}><AnimatedMoney bare v={v} cur={c} from={ch?.[c] ? v - ch[c]! : undefined} /></div>)}
+    </div>
+  );
+  return <div className="space-y-2">{group("Мне должны", items.filter(([, v]) => v > 0))}{group("Я должен", items.filter(([, v]) => v < 0))}</div>;
 }
 
 function Chips<T extends string>({ options, selected, onPick, extra }: {
@@ -140,7 +148,15 @@ function BalanceInline({ m, ch }: { m: CurMap | undefined; ch?: CurMap }) {
   const items = nonZero(m);
   // Nothing to show, but the row keeps its height so all friend rows stay equal.
   if (items.length === 0) return <span aria-hidden className="invisible">0</span>;
-  return <span className="flex gap-x-3 overflow-hidden whitespace-nowrap">{items.map(([c, v]) => <AnimatedMoney key={c} v={v} cur={c} from={ch?.[c] ? v - ch[c]! : undefined} />)}</span>;
+  // In words, so nobody has to guess what + and − mean: "мне должны 2 000 ₽ · я должен 100 €".
+  const group = (label: string, list: typeof items) => list.length > 0 && (
+    <span className="flex items-baseline gap-x-2 whitespace-nowrap">
+      <span className="text-xs opacity-55">{label}</span>
+      {list.map(([c, v]) => <AnimatedMoney key={c} bare v={v} cur={c} from={ch?.[c] ? v - ch[c]! : undefined} />)}
+    </span>
+  );
+  // When money goes both ways the second group drops to its own line rather than being cut off.
+  return <span className="flex flex-wrap gap-x-3 gap-y-0.5 overflow-hidden">{group("мне должны", items.filter(([, v]) => v > 0))}{group("я должен", items.filter(([, v]) => v < 0))}</span>;
 }
 
 // My net result in one expense, optionally only against one person.
@@ -634,11 +650,11 @@ export default function Root() {
           {/* Two separate cards, each with its title above it rather than inside. */}
           <div className="mt-2 grid grid-cols-2 gap-3 px-4">
             <div className="flex flex-col">
-              <div className="mb-1.5 px-1 text-sm opacity-55">Тебе должны</div>
+              <div className="mb-1.5 px-1 text-sm opacity-55">Мне должны</div>
               <div className="min-h-[4.5rem] flex-1 rounded-2xl bg-white p-4">{totals(owed, pos)}</div>
             </div>
             <div className="flex flex-col">
-              <div className="mb-1.5 px-1 text-sm opacity-55">Ты должен</div>
+              <div className="mb-1.5 px-1 text-sm opacity-55">Я должен</div>
               <div className="min-h-[4.5rem] flex-1 rounded-2xl bg-white p-4">{totals(owe, neg)}</div>
             </div>
           </div>
@@ -666,7 +682,6 @@ export default function Root() {
       const list = expenses.filter((e) => involves(e, ME) && involves(e, p.id));
       content = page(p.name, <>
         <Block strong inset>
-          <div className={muted}>Баланс</div>
           <div className="relative text-left text-2xl font-semibold [&>div]:text-left"><BalanceLines m={balances[p.id]} ch={changes[p.id]} /></div>
           <button className="mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[#111827] font-medium text-white active:opacity-80"
             onClick={() => { setSettleWith(p); setSettleOpen(true); }}>
@@ -1197,18 +1212,25 @@ function SettleSheet({ open, onClose, friend, balance, defaultCur, onSave }: {
 // The expense amount field accepts a sum: numbers joined by +, − and ×, × first. Numbers use a decimal comma.
 const MAX_MINOR = 99_999_999_999_99; // keeps the result well inside safe integers
 function calcMinor(expr: string): number {
-  const num = (s: string) => parseFloat((s || "0").replace(",", ".")) || 0;
+  const num = (s: string) => parseFloat((s || "0").replace("%", "").replace(",", ".")) || 0;
+  // Inside a product a percent is a hundredth part: 200 × 10% = 20.
+  const factor = (s: string) => (s.endsWith("%") ? num(s) / 100 : num(s));
   // A term is numbers joined by × and ÷, worked left to right; dividing by zero gives 0.
   const product = (term: string) => {
     const t = term.split(/([×÷])/);
-    let r = num(t[0]);
-    for (let i = 1; i < t.length; i += 2) r = t[i] === "×" ? r * num(t[i + 1]) : num(t[i + 1]) ? r / num(t[i + 1]) : 0;
+    let r = factor(t[0]);
+    for (let i = 1; i < t.length; i += 2) r = t[i] === "×" ? r * factor(t[i + 1]) : factor(t[i + 1]) ? r / factor(t[i + 1]) : 0;
     return r;
   };
   // "a+b−c" -> ["a", "+", "b", "−", "c"]: each term is added or subtracted by the sign before it.
   const parts = expr.replace(/[+−×÷]$/, "").split(/([+−])/);
   let total = product(parts[0]);
-  for (let i = 1; i < parts.length; i += 2) total += (parts[i] === "−" ? -1 : 1) * product(parts[i + 1]);
+  for (let i = 1; i < parts.length; i += 2) {
+    const term = parts[i + 1];
+    // A bare percent after + or − counts from everything before it, like a phone calculator: 1000 + 10% = 1100.
+    const v = /^[\d,]+%$/.test(term) ? (total * num(term)) / 100 : product(term);
+    total += (parts[i] === "−" ? -1 : 1) * v;
+  }
   return Math.round(total * 100);
 }
 // Writes a result back as text the keypad can keep editing: "1234,5". A result below zero keeps the sum, so it can be fixed.
@@ -1266,6 +1288,9 @@ function ExpenseForm({ people, tags, editing, draft, defaultCur, onSave, request
       return /[+−×÷]$/.test(base) ? base.slice(0, -1) + k : base + k;
     }
     const num = prev.split(/[+−×÷]/).pop()!; // the number being typed
+    // % closes a number: only after digits, once, and after it only an operation can follow.
+    if (k === "%") return num && !num.endsWith(",") && !num.includes("%") ? prev + "%" : prev;
+    if (num.endsWith("%")) return prev;
     if (k === ",") return num.includes(",") ? prev : prev + (num ? "," : "0,");
     if (num.includes(",") && num.split(",")[1].length >= 2) return prev;
     if (num === "0") return prev.slice(0, -1) + k;
@@ -1277,7 +1302,7 @@ function ExpenseForm({ people, tags, editing, draft, defaultCur, onSave, request
   // same field drops the selection and puts the caret at the end.
   const [sel, setSel] = useState(false);
   const press = (k: string) => {
-    const replace = sel && !/^[+−×÷=]$/.test(k);
+    const replace = sel && !/^[+−×÷=%]$/.test(k);
     setSel(false);
     const apply = (prev: string) => (replace ? (k === "back" ? "" : edit("", k)) : edit(prev, k));
     if (padFor === "amount") setAmountStr(apply);
@@ -1290,9 +1315,9 @@ function ExpenseForm({ people, tags, editing, draft, defaultCur, onSave, request
   };
   // Turns every unfinished sum (the total and the shares) into its result.
   const collapseSums = () => {
-    setAmountStr((prev) => (/[+−×÷]/.test(prev) ? calcStr(prev) : prev));
+    setAmountStr((prev) => (/[+−×÷%]/.test(prev) ? calcStr(prev) : prev));
     setExact((x) => {
-      const done = Object.entries(x).filter(([, v]) => /[+−×÷]/.test(v));
+      const done = Object.entries(x).filter(([, v]) => /[+−×÷%]/.test(v));
       return done.length ? { ...x, ...Object.fromEntries(done.map(([id, v]) => [id, calcStr(v)])) } : x;
     });
   };
@@ -1303,6 +1328,7 @@ function ExpenseForm({ people, tags, editing, draft, defaultCur, onSave, request
     else if (e.key === "-") press("−");
     else if (e.key === "*" || e.key === "x" || e.key === "х") press("×");
     else if (e.key === "/" || e.key === ":") press("÷");
+    else if (e.key === "%") press("%");
     else if (e.key === "=" || e.key === "Enter") press("=");
     else if (e.key === "Backspace") press("back");
   };
@@ -1318,9 +1344,9 @@ function ExpenseForm({ people, tags, editing, draft, defaultCur, onSave, request
   // Closing the keypad, or moving it to another field, turns an unfinished sum into its result.
   useEffect(() => {
     const active = pad ? padFor : null;
-    if (active !== "amount") setAmountStr((prev) => (/[+−×÷]/.test(prev) ? calcStr(prev) : prev));
+    if (active !== "amount") setAmountStr((prev) => (/[+−×÷%]/.test(prev) ? calcStr(prev) : prev));
     setExact((x) => {
-      const done = Object.entries(x).filter(([id, v]) => id !== active && /[+−×÷]/.test(v));
+      const done = Object.entries(x).filter(([id, v]) => id !== active && /[+−×÷%]/.test(v));
       return done.length ? { ...x, ...Object.fromEntries(done.map(([id, v]) => [id, calcStr(v)])) } : x;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1333,7 +1359,7 @@ function ExpenseForm({ people, tags, editing, draft, defaultCur, onSave, request
 
   const toMinor = (s: string) => Math.round(parseFloat((s || "0").replace(",", ".")) * 100) || 0;
   const amount = calcMinor(amountStr);
-  const isExpr = /[+−×÷]/.test(amountStr);
+  const isExpr = /[+−×÷%]/.test(amountStr);
   // "По суммам": a share typed by hand stays as typed; people whose field is empty split what is left of the total
   // equally (900 total, 200 typed for me: the other two get 350 each). Erasing a field makes it automatic again.
   const typed = (id: string) => (exact[id] ?? "") !== "";
@@ -1450,7 +1476,7 @@ function ExpenseForm({ people, tags, editing, draft, defaultCur, onSave, request
           <span className="line-clamp-2 text-sm leading-tight text-[#E0245E]">{error}</span>
         ) : amount > 0 && myResult !== 0 ? (
           <>
-            <span className="truncate opacity-70">{myResult > 0 ? "Тебе должны" : "Ты должен"}{others.length === 1 ? ` · ${nameOf(others[0])}` : ""}</span>
+            <span className="truncate opacity-70">{myResult > 0 ? "Мне должны" : "Я должен"}{others.length === 1 ? ` · ${nameOf(others[0])}` : ""}</span>
             <span className={`shrink-0 text-lg font-semibold tabular-nums ${myResult > 0 ? pos : neg}`}>{fmt(myResult, currency)}</span>
           </>
         ) : (
@@ -1515,7 +1541,7 @@ function ExpenseForm({ people, tags, editing, draft, defaultCur, onSave, request
                     // Same keypad as the total: digits, comma, +, −, × and ÷; the result shows under a sum.
                     const v = exact[p.id] ?? "";
                     const active = pad && padFor === p.id;
-                    const expr = /[+−×÷]/.test(v);
+                    const expr = /[+−×÷%]/.test(v);
                     return (
                       <div data-amount role="textbox" tabIndex={0} aria-label={`Сумма: ${p.name}`}
                         onClick={(e) => { e.stopPropagation(); openPad(p.id); e.currentTarget.scrollIntoView({ block: "center", behavior: "smooth" }); }}
@@ -1579,21 +1605,21 @@ function ExpenseForm({ people, tags, editing, draft, defaultCur, onSave, request
         {pad && (
           // preventDefault keeps focus on the amount, so tapping a key does not hide the keypad.
           <div data-pad data-no-sheet-drag className="mb-3 grid grid-cols-5 gap-1.5" onMouseDown={(e) => e.preventDefault()}>
-            {/* Calculator layout: digits on the left, operators in the fourth column, erase on top and a tall "=" on the right. */}
+            {/* Calculator layout: digits on the left, operators in the fourth column (% beside 0), erase on top and a tall "=" on the right. */}
             {[
               ["1", ""], ["2", ""], ["3", ""], ["÷", ""], ["back", ""],
               ["4", ""], ["5", ""], ["6", ""], ["×", ""], ["=", "row-span-3"],
               ["7", ""], ["8", ""], ["9", ""], ["−", ""],
-              [",", ""], ["0", "col-span-2 h-11"], ["+", ""],
+              [",", ""], ["0", ""], ["%", ""], ["+", ""],
             ].map(([k, span]) => {
-              const op = ["+", "−", "×", "÷", "=", "back"].includes(k);
-              const label = { back: "Стереть", "+": "Плюс", "−": "Минус", "×": "Умножить", "÷": "Разделить", "=": "Посчитать" }[k] ?? k;
+              const op = ["+", "−", "×", "÷", "%", "=", "back"].includes(k);
+              const label = { back: "Стереть", "+": "Плюс", "−": "Минус", "×": "Умножить", "÷": "Разделить", "%": "Процент", "=": "Посчитать" }[k] ?? k;
               return (
                 <button key={k} aria-label={label} onClick={() => press(k)}
                   className={`${span ? "" : "h-11"} rounded-xl text-xl font-medium active:bg-black/10 ${span} ${op ? "bg-black/[0.06]" : "bg-white"}`}>
                   {k === "back" ? <Delete className="mx-auto size-5" /> : k === "+" ? <Plus className="mx-auto size-5" />
                     : k === "−" ? <Minus className="mx-auto size-5" /> : k === "×" ? <X className="mx-auto size-5" />
-                    : k === "÷" ? <Divide className="mx-auto size-5" /> : k === "=" ? <Equal className="mx-auto size-5" /> : k}
+                    : k === "÷" ? <Divide className="mx-auto size-5" /> : k === "%" ? <Percent className="mx-auto size-5" /> : k === "=" ? <Equal className="mx-auto size-5" /> : k}
                 </button>
               );
             })}
