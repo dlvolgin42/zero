@@ -1510,7 +1510,6 @@ function ExpenseForm({ people, tags, editing, draft, defaultCur, onSave, request
   };
 
   const card = "rounded-2xl bg-white p-4";
-  const plain = "w-full bg-transparent text-base outline-none placeholder:opacity-40";
   
   // What this expense means for me: positive = I am owed, negative = I owe.
   const myResult = error ? 0 : pairDebts({ payers: [{ personId: payerId, amount }], shares } as Expense)
@@ -1579,9 +1578,11 @@ function ExpenseForm({ people, tags, editing, draft, defaultCur, onSave, request
             )}
           </div>
         </div>
-        <input className={`${plain} mt-3 border-t border-black/10 pt-3`} placeholder="На что?" aria-label="Название"
-          value={title} onChange={(e) => setTitle(e.target.value)} />
       </div>
+
+      {/* What it was for: its own field under the amount card, not inside it. */}
+      <input className="h-12 w-full shrink-0 rounded-2xl bg-white px-4 text-base outline-none placeholder:opacity-40" placeholder="На что?" aria-label="Название"
+        value={title} onChange={(e) => setTitle(e.target.value)} />
 
       {/* One row of fixed height right under the amount: what is left to split, what is wrong, or who owes whom.
           It is always there, so nothing below it moves as the numbers change. */}
