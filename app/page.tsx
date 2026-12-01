@@ -383,6 +383,8 @@ export default function Root() {
     setPeek(false);
   }, [stack.length]);
   useEffect(() => {
+    const EDGE = 30;
+    const iosHomeScreenApp = () => (navigator as Navigator & { standalone?: boolean }).standalone === true;
     const MS = 280;
     const EASE = `transform ${MS}ms cubic-bezier(0.32, 0.72, 0, 1)`;
     type Drag = { x0: number; y0: number; w: number; lock: "pending" | "swipe" | "scroll"; base: number; x: number; samples: { t: number; x: number }[] };
@@ -409,6 +411,10 @@ export default function Root() {
       if (!swipe.current.canBack || document.documentElement.classList.contains("sheet-open")) return;
       if ((e.target as HTMLElement).closest("input, select, textarea, [data-no-swipe]")) return;
       const t = e.touches[0];
+      // A swipe from the very left edge belongs to the system: Safari's own "back" (it slides the whole page and shows
+      // its snapshot of the previous one) and Android's back gesture. Doing ours at the same time showed both at once.
+      // Only an iPhone home-screen app has no such gesture, so there ours also starts at the edge.
+      if (t.clientX < EDGE && !iosHomeScreenApp()) return;
       g = { x0: t.clientX, y0: t.clientY, w: window.innerWidth, lock: "pending", base: 0, x: 0, samples: [] };
     };
     const move = (e: TouchEvent) => {
