@@ -116,9 +116,16 @@ export async function createGhost(me: string, rawName: unknown): Promise<Person>
   const name = typeof rawName === "string" ? rawName.trim().slice(0, 60) : "";
   if (!name) throw bad("empty_name");
   return db().begin(async (tx) => {
-    const created = await tx<{ id: string }[]>`
-      insert into people (name, avatar_seed, created_by) values (${name}, ${randomToken(6)}, ${me}) returning id`;
-    const id = created[0].id;
+    // Adding back a person without an account who was removed earlier (same name, made by me) brings back that very
+    // person, so the shared expenses and the old balance come back with them.
+    const removed = await tx<{ id: string }[]>`
+      select p.id from people p
+      where p.created_by = ${me} and p.merged_into is null and lower(btrim(p.name)) = lower(${name})
+        and not exists (select 1 from identities i where i.person_id = p.id)
+        and not exists (select 1 from friend_links f where f.owner_id = ${me} and f.friend_id = p.id)
+      order by p.created_at desc limit 1`;
+    const id = removed[0]?.id ?? (await tx<{ id: string }[]>`
+      insert into people (name, avatar_seed, created_by) values (${name}, ${randomToken(6)}, ${me}) returning id`)[0].id;
     // Before the user has ever dragged the list, new friends keep the default order; after that they go to the end.
     const top = await tx<{ m: number | null }[]>`select max(position) as m from friend_links where owner_id = ${me}`;
     const position = (top[0]?.m ?? 0) > 0 ? (top[0].m as number) + 1 : 0;
@@ -126,6 +133,13 @@ export async function createGhost(me: string, rawName: unknown): Promise<Person>
     const seed = await tx<{ avatar_seed: string }[]>`select avatar_seed from people where id = ${id}`;
     return { id, name, hasAccount: false, avatarSeed: seed[0].avatar_seed };
   });
+}
+
+// Removing a friend only drops my link to them: shared expenses stay in both histories, the friend keeps me in their
+// list, and adding them back (an invite, or the same name for a person without an account) brings the balance back.
+export async function removeFriend(me: string, id: string): Promise<void> {
+  if (!isUuid(id)) throw bad("bad_id");
+  await db()`delete from friend_links where owner_id = ${me} and friend_id = ${id}`;
 }
 
 export async function setFriendOrder(me: string, rawIds: unknown) {

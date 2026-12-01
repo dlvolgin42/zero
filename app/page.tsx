@@ -494,14 +494,32 @@ export default function Root() {
 
   const addPerson = async (n: string): Promise<string> => {
     if (auth !== "user") {
+      // Demo mode does what the server does: a removed person without an account comes back under the same name.
+      const visible = friendIds ?? people.filter((p) => p.id !== ME).map((p) => p.id);
+      const back = people.find((p) => p.id !== ME && !p.hasAccount && !visible.includes(p.id) && p.name.trim().toLowerCase() === n.trim().toLowerCase());
+      if (back) { setFriendIds([...visible, back.id]); return back.id; }
       const id = uid();
       setPeople((ps) => [...ps, { id, name: n, hasAccount: false }]);
+      if (friendIds) setFriendIds([...friendIds, id]);
       return id;
     }
+    // The server may hand back a person removed earlier (same name, no account), who is then already known here.
     const p = (await apiCall("POST", "/api/friends", { name: n })) as Person;
-    setPeople((ps) => [...ps, p]);
-    setFriendIds((f) => [...(f ?? []), p.id]);
+    setPeople((ps) => (ps.some((x) => x.id === p.id) ? ps : [...ps, p]));
+    setFriendIds((f) => [...(f ?? []).filter((x) => x !== p.id), p.id]);
     return p.id;
+  };
+  // Removing a friend hides them from my list only; shared expenses stay, so adding them back restores the balance.
+  const [removing, setRemoving] = useState<Person | null>(null);
+  const lastRemoving = useRef<Person | null>(null);
+  if (removing) lastRemoving.current = removing;
+  const removeFriend = (p: Person) => {
+    const visible = friendIds ?? people.filter((x) => x.id !== ME).map((x) => x.id);
+    setFriendIds(visible.filter((x) => x !== p.id));
+    setFriendOrder((o) => o.filter((x) => x !== p.id));
+    setRemoving(null);
+    notify(`${p.name} — больше не в друзьях`);
+    if (auth === "user") apiCall("DELETE", `/api/friends/${p.id}`).then(() => refresh()).catch(() => { notify("Не удалось удалить из друзей"); void refresh(); });
   };
 
   // Currency of the most recent expense shared with this person.
@@ -620,8 +638,9 @@ export default function Root() {
       );
     } else if (screen.s === "home") {
       const owed: CurMap = {}, owe: CurMap = {};
-      for (const m of Object.values(balances))
-        for (const [c, v] of nonZero(m)) {
+      // Only friends on the list count, so the totals match the rows below (a removed friend's balance is hidden).
+      for (const id of friendIds ?? Object.keys(balances))
+        for (const [c, v] of nonZero(balances[id])) {
           if (v > 0) owed[c] = (owed[c] ?? 0) + v; else owe[c] = (owe[c] ?? 0) - v;
         }
       const totals = (m: CurMap, cls: string) =>
@@ -676,7 +695,7 @@ export default function Root() {
           <FriendList friends={sorted} balances={balances} changes={changes}
               onTap={(p) => go({ s: "friend", id: p.id })}
               onAdd={(p) => openForm({ source: "manual", draft: { title: "", amount: 0, currency: lastCurWith(p.id) ?? defaultCur, payerId: ME, participantIds: [p.id] } })}
-              onReorder={reorderFriends} />
+              onReorder={reorderFriends} onDelete={setRemoving} />
           )}
           {bar()}
         </Page>
@@ -841,6 +860,23 @@ export default function Root() {
           </div>
         </div>
       )}
+      <BottomSheet open={!!removing} onClose={() => setRemoving(null)} title="Удалить из друзей?">
+        {lastRemoving.current && (() => {
+          // Kept while the sheet slides away, so it does not go blank.
+          const p = lastRemoving.current;
+          const items = nonZero(balances[p.id]);
+          const list = (sign: number) => items.filter(([, v]) => v * sign > 0).map(([c, v]) => fmt(Math.abs(v), c)).join(", ");
+          const debt = [list(1) && `мне должны ${list(1)}`, list(-1) && `я должен ${list(-1)}`].filter(Boolean).join("; ");
+          return (
+            <div className="space-y-3 px-4 pt-2 pb-4 text-[#111827]">
+              <p>{p.name} пропадёт из списка друзей. Общие траты останутся в истории. Если снова добавишь в друзья, вернётся и баланс.</p>
+              {debt && <div className="rounded-2xl bg-[#E0245E]/10 p-3 text-[#E0245E]">Между вами не закрыт долг: {debt}</div>}
+              <button className="h-12 w-full rounded-2xl bg-[#E0245E] font-medium text-white active:opacity-80" onClick={() => removing && removeFriend(removing)}>Удалить</button>
+              <button className="h-12 w-full rounded-2xl bg-white font-medium active:bg-black/5" onClick={() => setRemoving(null)}>Отмена</button>
+            </div>
+          );
+        })()}
+      </BottomSheet>
       <BottomSheet open={curOpen} onClose={() => setCurOpen(false)} title="Валюта по умолчанию">
         <div className="px-4 pt-2 pb-4">
           <div className="relative">
@@ -908,10 +944,30 @@ export default function Root() {
 // Friends list. A quick tap opens a new expense; press and hold a row, then drag it up or down to change the order.
 // No handles or icons: the row lifts, the others slide out of the way, and on release it settles into the new place.
 // Tapping a row opens the friend's page; the small + on the right starts a new expense with them.
-function FriendList({ friends, balances, changes, onTap, onAdd, onReorder }: {
+// Swipe a row to the left to reveal "Удалить" (iOS style); tapping anywhere else closes it again.
+const DEL_W = 88;
+
+function FriendList({ friends, balances, changes, onTap, onAdd, onReorder, onDelete }: {
   friends: Person[]; balances: Record<string, CurMap>; changes: Record<string, CurMap>;
-  onTap: (p: Person) => void; onAdd: (p: Person) => void; onReorder: (ids: string[]) => void;
+  onTap: (p: Person) => void; onAdd: (p: Person) => void; onReorder: (ids: string[]) => void; onDelete: (p: Person) => void;
 }) {
+  // The row being swiped (x follows the finger) and the row left open with its delete button showing.
+  const [swipe, setSwipe] = useState<{ i: number; base: number; x: number } | null>(null);
+  const swipeRef = useRef(swipe); swipeRef.current = swipe;
+  const [openId, setOpenId] = useState<string | null>(null);
+  const openRef = useRef(openId); openRef.current = openId;
+  // A tap outside the open row closes it, and that tap must not also open a friend or a new expense.
+  useEffect(() => {
+    if (!openId) return;
+    const close = (e: PointerEvent) => {
+      if ((e.target as HTMLElement).closest("[data-del]")) return;
+      setOpenId(null);
+      suppressClick.current = true;
+      setTimeout(() => { suppressClick.current = false; }, 400);
+    };
+    window.addEventListener("pointerdown", close, true);
+    return () => window.removeEventListener("pointerdown", close, true);
+  }, [openId]);
   type Drag = { i: number; dy: number; target: number; settling: boolean };
   const listRef = useRef<HTMLDivElement>(null);
   const rows = useRef<(HTMLDivElement | null)[]>([]);
@@ -946,8 +1002,28 @@ function FriendList({ friends, balances, changes, onTap, onAdd, onReorder }: {
       if (!st || e.pointerId !== st.id) return;
       const d = dragRef.current;
       if (!d) {
-        // Moved before the hold finished: the user is scrolling, not reordering.
-        if (Math.hypot(e.clientX - st.x, e.clientY - st.y) > 10) { if (st.timer) clearTimeout(st.timer); press.current = null; detach(); }
+        const dx = e.clientX - st.x, dy = e.clientY - st.y;
+        const sw = swipeRef.current;
+        if (sw && sw.i === st.i) {
+          // Sideways drag in progress: follow the finger, with some resistance past the button's width.
+          let x = Math.min(0, sw.base + dx);
+          if (x < -DEL_W) x = -DEL_W + (x + DEL_W) * 0.3;
+          setSwipe({ ...sw, x });
+          return;
+        }
+        if (Math.hypot(dx, dy) > 10) {
+          if (st.timer) clearTimeout(st.timer);
+          const isOpen = openRef.current === friendsRef.current[st.i]?.id;
+          // Mostly sideways (to the left, or back to the right on an open row): a swipe, not scrolling or reordering.
+          if (Math.abs(dx) > Math.abs(dy) * 1.2 && (dx < 0 || isOpen)) {
+            suppressClick.current = true;
+            const base = isOpen ? -DEL_W : 0;
+            setSwipe({ i: st.i, base, x: Math.min(0, base + dx) });
+            return;
+          }
+          // Moved before the hold finished: the user is scrolling, not reordering.
+          press.current = null; detach();
+        }
         return;
       }
       const { tops, heights } = geo.current, n = tops.length, i = d.i;
@@ -963,6 +1039,15 @@ function FriendList({ friends, balances, changes, onTap, onAdd, onReorder }: {
       if (!st || e.pointerId !== st.id) return;
       if (st.timer) clearTimeout(st.timer);
       press.current = null; detach();
+      const sw = swipeRef.current;
+      if (sw && sw.i === st.i) {
+        // Past half the button's width it stays open; otherwise it slides back.
+        const id = friendsRef.current[sw.i]?.id ?? null;
+        setOpenId(sw.x < -DEL_W / 2 ? id : null);
+        setSwipe(null);
+        setTimeout(() => { suppressClick.current = false; }, 60);
+        return;
+      }
       const d = dragRef.current;
       if (!d) return; // a plain tap: the click handler takes over
       const { heights } = geo.current, i = d.i, t = d.target;
@@ -1005,6 +1090,7 @@ function FriendList({ friends, balances, changes, onTap, onAdd, onReorder }: {
     <div ref={listRef} className="mx-4 rounded-2xl bg-white">
       {friends.map((p, j) => {
         const lifted = drag?.i === j;
+        const x = swipe?.i === j ? swipe.x : openId === p.id ? -DEL_W : 0;
         let ty = 0;
         if (drag) {
           if (lifted) ty = drag.dy;
@@ -1022,7 +1108,17 @@ function FriendList({ friends, balances, changes, onTap, onAdd, onReorder }: {
               transition: drag && !(lifted && !drag.settling) ? "transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1)" : undefined,
               zIndex: lifted ? 20 : undefined, position: "relative",
             }}
-            className={`flex items-center gap-3 border-b border-black/10 px-4 py-3 first:rounded-t-2xl last:rounded-b-2xl last:border-b-0 ${lifted ? "rounded-2xl bg-[#f3f4ff] shadow-[0_14px_32px_rgba(17,24,39,0.24)] ring-1 ring-[#a5b4fc]/70" : "active:bg-black/5"} ${changes[p.id] ? "flash-row" : ""}`}>
+            className={`border-b border-black/10 first:rounded-t-2xl last:rounded-b-2xl last:border-b-0 ${x < 0 ? "overflow-hidden" : ""} ${lifted ? "rounded-2xl bg-[#f3f4ff] shadow-[0_14px_32px_rgba(17,24,39,0.24)] ring-1 ring-[#a5b4fc]/70" : "active:bg-black/5"} ${changes[p.id] ? "flash-row" : ""}`}>
+            {/* The red button fills exactly the space the row has slid away from. */}
+            {x < 0 && (
+              <button data-del aria-label={`Удалить: ${p.name}`} style={{ width: -x }}
+                className="absolute inset-y-0 right-0 overflow-hidden bg-[#E0245E] text-sm font-medium whitespace-nowrap text-white"
+                onPointerDown={(ev) => ev.stopPropagation()} onClick={(ev) => { ev.stopPropagation(); setOpenId(null); onDelete(p); }}>
+                Удалить
+              </button>
+            )}
+            <div className="flex items-center gap-3 px-4 py-3"
+              style={{ transform: x ? `translate3d(${x}px, 0, 0)` : undefined, transition: swipe?.i === j ? "none" : "transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)" }}>
             <Face person={p} className="size-11" />
             <div className="min-w-0 flex-1">
               <div>{p.name}{!p.hasAccount && <span className="ml-2 text-xs opacity-55">без аккаунта</span>}</div>
@@ -1032,10 +1128,11 @@ function FriendList({ friends, balances, changes, onTap, onAdd, onReorder }: {
               <DeltaBadge ch={changes[p.id]} />
               {/* The padding widens the tap target around the small circle. */}
               <button className="group -m-2 grid place-items-center p-2" aria-label={`Новая трата: ${p.name}`}
-                onPointerDown={(ev) => ev.stopPropagation()} onClick={(ev) => { ev.stopPropagation(); onAdd(p); }}>
+                onPointerDown={(ev) => ev.stopPropagation()} onClick={(ev) => { ev.stopPropagation(); if (!suppressClick.current) onAdd(p); }}>
                 <span className="grid size-8 place-items-center rounded-full bg-black/[0.06] transition group-active:scale-90 group-active:bg-black/15"><Plus className="size-4" strokeWidth={2.5} /></span>
               </button>
             </span>
+            </div>
           </div>
         );
       })}
