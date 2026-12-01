@@ -643,9 +643,13 @@ export default function Root() {
         : byDebt;
       content = (
         <Page className="pb-44">
-          <div className="relative flex h-14 items-center justify-center px-4 pt-safe">
-            <Logo className="text-2xl" />
-            <button aria-label="Аккаунт" className="absolute right-3 grid size-11 place-items-center rounded-full active:bg-black/5" onClick={() => go({ s: "settings" })}><Face person={me} className="size-9" /></button>
+          {/* Built like Konsta's navbar on the other screens (the same top padding and bar height for the look), so the logo
+              and the avatar sit on the line of their titles and back buttons, with or without a notch. */}
+          <div className={theme === "ios" ? "pt-[max(16px,var(--k-safe-area-top))]" : "pt-safe"}>
+            <div className={`relative flex items-center justify-center px-4 ${theme === "ios" ? "h-11" : "h-16"}`}>
+              <Logo className="text-2xl" />
+              <button aria-label="Аккаунт" className="absolute right-3 grid size-11 place-items-center rounded-full active:bg-black/5" onClick={() => go({ s: "settings" })}><Face person={me} className="size-9" /></button>
+            </div>
           </div>
           {/* Two separate cards, each with its title above it rather than inside. */}
           <div className="mt-2 grid grid-cols-2 gap-3 px-4">
