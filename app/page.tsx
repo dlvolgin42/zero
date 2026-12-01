@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { ArrowLeft, CalendarDays, Camera, Check, ChevronLeft, ChevronRight, HandCoins, Send, Shuffle, ChevronDown, Copy, Delete, Divide, Equal, Hash, Minus, Mic, Percent, Search, Plus, UserPlus, X } from "lucide-react";
+import { ArrowLeft, CalendarDays, Camera, Check, ChevronLeft, ChevronRight, HandCoins, Send, Shuffle, Trash2, ChevronDown, Copy, Delete, Divide, Equal, Hash, Minus, Mic, Percent, Search, Plus, UserPlus, X } from "lucide-react";
 import {
   App, Block, BlockTitle, Button, Chip, Link, List, ListInput, ListItem,
   Navbar, Page, Segmented, SegmentedButton,
@@ -944,7 +944,7 @@ export default function Root() {
 // Friends list. A quick tap opens a new expense; press and hold a row, then drag it up or down to change the order.
 // No handles or icons: the row lifts, the others slide out of the way, and on release it settles into the new place.
 // Tapping a row opens the friend's page; the small + on the right starts a new expense with them.
-// Swipe a row to the left to reveal "Удалить" (iOS style); tapping anywhere else closes it again.
+// Swipe a row to the left to reveal a red delete sector with a bin (iOS style); tapping anywhere else closes it again.
 const DEL_W = 88;
 
 function FriendList({ friends, balances, changes, onTap, onAdd, onReorder, onDelete }: {
@@ -1112,9 +1112,9 @@ function FriendList({ friends, balances, changes, onTap, onAdd, onReorder, onDel
             {/* The red button fills exactly the space the row has slid away from. */}
             {x < 0 && (
               <button data-del aria-label={`Удалить: ${p.name}`} style={{ width: -x }}
-                className="absolute inset-y-0 right-0 overflow-hidden bg-[#E0245E] text-sm font-medium whitespace-nowrap text-white"
+                className="absolute inset-y-0 right-0 grid place-items-center overflow-hidden bg-[#E0245E] text-white"
                 onPointerDown={(ev) => ev.stopPropagation()} onClick={(ev) => { ev.stopPropagation(); setOpenId(null); onDelete(p); }}>
-                Удалить
+                <Trash2 className="size-6 shrink-0" />
               </button>
             )}
             <div className="flex items-center gap-3 px-4 py-3"
