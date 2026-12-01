@@ -384,7 +384,6 @@ export default function Root() {
   }, [stack.length]);
   useEffect(() => {
     const EDGE = 30;
-    const iosHomeScreenApp = () => (navigator as Navigator & { standalone?: boolean }).standalone === true;
     const MS = 280;
     const EASE = `transform ${MS}ms cubic-bezier(0.32, 0.72, 0, 1)`;
     type Drag = { x0: number; y0: number; w: number; lock: "pending" | "swipe" | "scroll"; base: number; x: number; samples: { t: number; x: number }[] };
@@ -411,10 +410,10 @@ export default function Root() {
       if (!swipe.current.canBack || document.documentElement.classList.contains("sheet-open")) return;
       if ((e.target as HTMLElement).closest("input, select, textarea, [data-no-swipe]")) return;
       const t = e.touches[0];
-      // A swipe from the very left edge belongs to the system: Safari's own "back" (it slides the whole page and shows
-      // its snapshot of the previous one) and Android's back gesture. Doing ours at the same time showed both at once.
-      // Only an iPhone home-screen app has no such gesture, so there ours also starts at the edge.
-      if (t.clientX < EDGE && !iosHomeScreenApp()) return;
+      // A swipe from the very left edge belongs to the system: iOS's own "back" (it slides the whole page and shows
+      // its snapshot of the previous one) and Android's back gesture. Doing ours at the same time showed two home
+      // screens side by side, in Safari and in the home-screen app alike, so the edge is always left to the system.
+      if (t.clientX < EDGE) return;
       g = { x0: t.clientX, y0: t.clientY, w: window.innerWidth, lock: "pending", base: 0, x: 0, samples: [] };
     };
     const move = (e: TouchEvent) => {
@@ -540,7 +539,12 @@ export default function Root() {
     let d: Draft = parsePhrase(text, ppl, ME, defaultCur);
     if (authRef.current === "user") {
       try {
-        d = (await apiCall("POST", "/api/voice", { text, me: ME, people: ppl.map((p) => ({ id: p.id, name: p.name })), defaultCur, today: today() })) as Draft;
+        // At most 10 seconds: "processing" must not hang if the server or Claude is slow; the rules take over then.
+        const r = await fetch("/api/voice", {
+          method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(10_000),
+          body: JSON.stringify({ text, me: ME, people: ppl.map((p) => ({ id: p.id, name: p.name })), defaultCur, today: today() }),
+        });
+        if (r.ok) d = (await r.json()) as Draft;
       } catch {}
     }
     if (d.amount > 0 && d.participantIds.some((id) => id !== d.payerId)) {

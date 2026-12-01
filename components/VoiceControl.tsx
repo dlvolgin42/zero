@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Loader2, Mic, Trash2 } from "lucide-react";
+import { Check, Loader2, Mic, Trash2 } from "lucide-react";
 
 // Voice button: tap to start dictating, tap again to stop. The caller records the expense from the recognised text.
 const BARS = 28;
@@ -142,13 +142,15 @@ export function VoiceControl({ onText, onMessage, onActive }: {
             onClick={() => void (recording ? finish() : begin())}
             style={{ touchAction: "manipulation" }}
             className={`relative grid size-14 select-none place-items-center rounded-full transition active:scale-95 ${recording ? "bg-[#a5b4fc] text-[#111827] shadow-[0_6px_20px_rgba(99,102,241,0.45)]" : "glass"}`}>
-            {busy ? <Loader2 className="size-6 animate-spin" /> : <Mic className="size-6" />}
+            {/* While recording the button finishes it, so it shows a tick rather than the microphone again. */}
+            {busy ? <Loader2 className="size-6 animate-spin" /> : recording ? <Check className="size-7" strokeWidth={2.5} /> : <Mic className="size-6" />}
           </button>
         </div>
       </div>
 
       {recording && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        // Centred on the voice button's line: the button is 56px at 1.5rem above the safe area, the bar 72px at 1rem.
+        <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
           <div className="rise glass pointer-events-auto flex h-[4.5rem] w-full max-w-sm items-center gap-3 rounded-full px-3 text-[#111827]">
             {busy ? (
               <span className="flex flex-1 items-center justify-center gap-2 text-base"><Loader2 className="size-5 animate-spin opacity-60" />Обрабатываю…</span>
