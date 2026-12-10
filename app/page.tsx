@@ -1542,7 +1542,6 @@ function ExpenseForm({ people, tags, editing, draft, defaultCur, onSave, request
                 {pad && padFor === "amount" && !sel && <span className={`ml-0.5 inline-block w-0.5 caret bg-[#111827] ${isExpr ? "h-6 translate-y-0.5" : "h-8 translate-y-1"}`} />}
               </bdi>
             </div>
-            {isExpr && <div className="truncate text-base tabular-nums opacity-55">= {fmtPlain(amount)}</div>}
           </div>
           <div data-dd className="relative shrink-0">
             <button aria-label="Валюта" aria-expanded={dd === "cur"} onClick={() => { setDd(dd === "cur" ? null : "cur"); setCurQuery(""); }}
