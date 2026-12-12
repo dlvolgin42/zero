@@ -937,12 +937,14 @@ export default function Root() {
         </div>
       </BottomSheet>
       <SettleSheet open={settleOpen} onClose={() => setSettleOpen(false)} friend={settleWith} balance={settleWith ? balances[settleWith.id] : undefined}
-        defaultCur={defaultCur}
-        onSave={(giver, receiver, amount, currency) => {
+        defaultCur={defaultCur} ratesDay={ratesDay}
+        onSave={(giver, receiver, amount, currency, paidIn) => {
+          // Paid in another currency: the debt is closed in its own currency, and the title keeps what was actually handed over.
           saveExpense({
-            id: uuid(), title: "Возврат долга", amount, currency, date: today(),
+            id: uuid(), title: paidIn ? `Возврат долга · ${fmt(paidIn.amount, paidIn.cur)}` : "Возврат долга", amount, currency, date: today(),
             payers: [{ personId: giver, amount }], shares: [{ personId: receiver, amount }],
-            createdBy: ME, source: "manual", deleted: false, log: [{ who: "Я", when: today(), text: "записал возврат долга" }],
+            createdBy: ME, source: "manual", deleted: false,
+            log: [{ who: "Я", when: today(), text: paidIn ? `записал возврат долга: ${fmt(paidIn.amount, paidIn.cur)} в счёт ${fmt(amount, currency)}` : "записал возврат долга" }],
           });
           setSettleOpen(false);
         }} />
@@ -1254,32 +1256,45 @@ function AddPersonSheet({ open, onClose, onAdd, getInviteUrl }: {
 
 // A repayment is its own flow: one person hands money to the other. It is stored as an expense where the giver
 // paid and the receiver carries the whole share, so balances and history work without special cases.
-function SettleSheet({ open, onClose, friend, balance, defaultCur, onSave }: {
-  open: boolean; onClose: () => void; friend: Person | null; balance: CurMap | undefined; defaultCur: Cur;
-  onSave: (giver: string, receiver: string, amount: number, currency: Cur) => void;
+function SettleSheet({ open, onClose, friend, balance, defaultCur, ratesDay, onSave }: {
+  open: boolean; onClose: () => void; friend: Person | null; balance: CurMap | undefined; defaultCur: Cur; ratesDay: string | null;
+  onSave: (giver: string, receiver: string, amount: number, currency: Cur, paidIn?: { amount: number; cur: Cur }) => void;
 }) {
   const [cur, setCur] = useState<Cur>(defaultCur);
   const [give, setGive] = useState(true); // true: I give the money back, false: the friend gives it to me
   const [amountStr, setAmountStr] = useState("");
+  // The money may be handed over in another currency: a debt in baht paid in lari at today's rate.
+  const [payCur, setPayCur] = useState<Cur>(defaultCur);
+  const [paidStr, setPaidStr] = useState("");
 
   // Start from the biggest open debt with this friend; with none, from the default currency.
   useEffect(() => {
     if (!open || !friend) return;
     const debts = nonZero(balance);
-    if (debts.length === 0) { setCur(defaultCur); setGive(true); setAmountStr(""); return; }
+    if (debts.length === 0) { setCur(defaultCur); setPayCur(defaultCur); setGive(true); setAmountStr(""); return; }
     const [c, v] = [...debts].sort((a, b) => Math.abs(b[1]) / CUR_INFO[b[0]].rate - Math.abs(a[1]) / CUR_INFO[a[0]].rate)[0];
-    setCur(c); setGive(v < 0); setAmountStr(String(Math.abs(v) / 100));
+    setCur(c); setPayCur(c); setGive(v < 0); setAmountStr(String(Math.abs(v) / 100));
   }, [open, friend?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!friend) return null;
   const debt = balance?.[cur] ?? 0; // > 0: the friend owes me
   const toMinor = (x: string) => Math.round(parseFloat((x || "0").replace(",", ".")) * 100) || 0;
   const amount = toMinor(amountStr);
+  const converted = payCur !== cur;
+  const r = rate(cur, payCur); // one unit of the debt currency in the payment currency
+  const show = (minor: number) => (minor ? String(minor / 100) : "");
+  const paid = converted ? toMinor(paidStr) : amount;
   const pickCur = (c: Cur) => {
-    setCur(c);
+    setCur(c); setPayCur(c);
     const v = balance?.[c] ?? 0;
     if (v !== 0) { setGive(v < 0); setAmountStr(String(Math.abs(v) / 100)); }
   };
+  // The two amounts follow each other: type the debt and see what to hand over, or type what was handed over.
+  const editDebt = (x: string) => { setAmountStr(x); setPaidStr(show(Math.round(toMinor(x) * rate(cur, payCur)))); };
+  const editPaid = (x: string) => { setPaidStr(x); setAmountStr(show(Math.round(toMinor(x) / r))); };
+  const pickPayCur = (c: Cur) => { setPayCur(c); setPaidStr(show(Math.round(amount * rate(cur, c)))); };
+  // Read the rate the way people say it: "1 ₾ = 12,5 ฿" rather than "1 ฿ = 0,08 ₾".
+  const rateLine = r >= 1 ? `1 ${SYMBOL[cur]} = ${num(Math.round(r * 10000) / 100)} ${SYMBOL[payCur]}` : `1 ${SYMBOL[payCur]} = ${num(Math.round(10000 / r) / 100)} ${SYMBOL[cur]}`;
   const hint = debt > 0 ? `${friend.name} должен тебе ${fmt(debt, cur)}` : debt < 0 ? `Твой долг: ${fmt(-debt, cur)}` : "В этой валюте долга нет";
   const debtCurs = nonZero(balance).map(([c]) => c);
   const curList = [...debtCurs, ...CURS.filter((c) => !debtCurs.includes(c))];
@@ -1299,20 +1314,39 @@ function SettleSheet({ open, onClose, friend, balance, defaultCur, onSave }: {
           options={[{ value: "give", label: "Я отдаю" }, { value: "take", label: "Мне отдают" }]} />
 
         <div className="rounded-2xl bg-white p-4">
-          <div className="mb-2 text-sm opacity-55">{give ? "Сумма, которую ты отдаёшь" : `Сумма, которую отдаёт ${friend.name}`}</div>
+          <div className="mb-2 text-sm opacity-55">{converted ? "Сколько долга закрывается" : give ? "Сумма, которую ты отдаёшь" : `Сумма, которую отдаёт ${friend.name}`}</div>
           <div className="flex gap-2">
-            <input inputMode="decimal" value={amountStr} onChange={(e) => setAmountStr(e.target.value.replace(/[^\d.,]/g, ""))} placeholder="0"
+            <input inputMode="decimal" value={amountStr} onChange={(e) => editDebt(e.target.value.replace(/[^\d.,]/g, ""))} placeholder="0"
               className="h-14 min-w-0 flex-1 rounded-2xl bg-black/5 px-4 text-2xl font-semibold tabular-nums outline-none" />
             <select aria-label="Валюта" value={cur} onChange={(e) => pickCur(e.target.value as Cur)}
               className="h-14 w-28 rounded-2xl bg-black/5 px-3 text-base outline-none">
               {curList.map((c) => <option key={c} value={c}>{SYMBOL[c]} {c}</option>)}
             </select>
           </div>
+
+          <div className="mt-4 mb-2 text-sm opacity-55">{give ? "Отдаёшь в валюте" : "Отдаёт в валюте"}</div>
+          <div className="flex gap-2">
+            {converted && (
+              <input aria-label="Сумма в валюте оплаты" inputMode="decimal" value={paidStr} placeholder="0"
+                onChange={(e) => editPaid(e.target.value.replace(/[^\d.,]/g, ""))}
+                className="h-14 min-w-0 flex-1 rounded-2xl bg-black/5 px-4 text-2xl font-semibold tabular-nums outline-none" />
+            )}
+            <select aria-label="Валюта оплаты" value={payCur} onChange={(e) => pickPayCur(e.target.value as Cur)}
+              className={`h-14 rounded-2xl bg-black/5 px-3 text-base outline-none ${converted ? "w-28" : "w-full"}`}>
+              {CURS.map((c) => <option key={c} value={c}>{c === cur ? `${SYMBOL[c]} ${c} · та же, что долг` : `${SYMBOL[c]} ${c}`}</option>)}
+            </select>
+          </div>
+          {converted && (
+            <div className={`${muted} mt-2`}>
+              {rateLine} · {ratesDay ? `курс на ${ruDate(ratesDay)}` : "примерный курс"}. Сумму можно поправить.
+            </div>
+          )}
         </div>
 
-        <button disabled={amount <= 0} onClick={() => onSave(give ? ME : friend.id, give ? friend.id : ME, amount, cur)}
+        <button disabled={amount <= 0 || paid <= 0}
+          onClick={() => onSave(give ? ME : friend.id, give ? friend.id : ME, amount, cur, converted ? { amount: paid, cur: payCur } : undefined)}
           className="h-12 w-full rounded-2xl bg-[#111827] font-medium text-white active:opacity-80 disabled:opacity-40">
-          {amount > 0 ? `Записать ${fmt(amount, cur)}` : "Записать возврат"}
+          {amount > 0 && paid > 0 ? (converted ? `Записать ${fmt(paid, payCur)} = ${fmt(amount, cur)}` : `Записать ${fmt(amount, cur)}`) : "Записать возврат"}
         </button>
         <p className={`${muted} px-1 pb-4`}>Это не трата: просто деньги вернулись, и баланс изменится на эту сумму.</p>
       </div>
