@@ -194,6 +194,15 @@ export default function Root() {
   // "loading": asking the server who we are; "anon": not logged in; "user": logged in with Telegram;
   // "demo": the server has no database (local development), so the old demo login is offered.
   const [auth, setAuth] = useState<"loading" | "anon" | "user" | "demo">("loading");
+  // Opened inside Telegram (a link tapped in a chat): its built-in browser marks itself in the user agent on Android and
+  // with TelegramWebviewProxy on iOS. And whether the server came back from a failed login (?login=failed).
+  const [inTelegram, setInTelegram] = useState(false);
+  const [loginFailed, setLoginFailed] = useState(false);
+  useEffect(() => {
+    const w = window as unknown as { TelegramWebviewProxy?: unknown; TelegramWebview?: unknown };
+    setInTelegram(/Telegram/i.test(navigator.userAgent) || !!w.TelegramWebviewProxy || !!w.TelegramWebview);
+    setLoginFailed(new URLSearchParams(location.search).get("login") === "failed");
+  }, []);
   const nameTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [friendOrder, setFriendOrder] = useState<string[]>([]);
   const [avatarOpen, setAvatarOpen] = useState(false);
@@ -633,6 +642,22 @@ export default function Root() {
           <Block className="min-h-[5.5rem]">
             {auth === "anon" && (
               <>
+                {/* Telegram's own built-in browser and a failed login both get a way out: the same link in Safari or
+                    Chrome (it keeps the invite code), where the Telegram login is known to work. */}
+                {(inTelegram || loginFailed) && (
+                  <div className="mb-4 rounded-2xl bg-white p-4 text-left text-[#111827]">
+                    <p className="font-medium">{loginFailed ? "Вход не получился" : "Zero открыт внутри Telegram"}</p>
+                    <p className={`${muted} mt-1`}>
+                      {inTelegram
+                        ? "Отсюда вход может сорваться с ошибкой сети. Открой ссылку в браузере: «⋯» вверху → «Открыть в браузере». Или скопируй её и вставь в Safari или Chrome."
+                        : "Попробуй ещё раз. Если снова не выйдет, открой эту ссылку в Safari или Chrome."}
+                    </p>
+                    <button className="mt-3 h-11 w-full rounded-xl bg-black/5 font-medium active:bg-black/10"
+                      onClick={() => { navigator.clipboard?.writeText(location.href).then(() => notify("Ссылка скопирована"), () => notify(location.href)); }}>
+                      Скопировать ссылку
+                    </button>
+                  </div>
+                )}
                 <Button large colors={mainBtn} onClick={() => { const inv = new URLSearchParams(location.search).get("invite"); location.assign(`/api/auth/telegram/login${inv ? `?invite=${encodeURIComponent(inv)}` : ""}`); }}>Войти через Telegram</Button>
                 <p className={`${muted} mt-2`}>Откроется Telegram: подтверди вход и вернись в браузер</p>
               </>
